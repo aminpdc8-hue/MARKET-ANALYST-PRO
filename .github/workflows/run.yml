@@ -2,11 +2,15 @@ name: MARKET ANALYST PRO
 
 on:
   schedule:
-    - cron: '30 11 * * *'
+    - cron: '*/5 * * * *'
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: market-analyst-pro
+  cancel-in-progress: false
 
 jobs:
   analyst:
