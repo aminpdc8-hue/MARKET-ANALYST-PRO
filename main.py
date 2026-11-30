@@ -9,7 +9,7 @@ matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
 import matplotlib.dates as mdates
-from matplotlib.patches import Rectangle, Wedge, Circle
+from matplotlib.patches import Rectangle, Circle
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -33,10 +33,10 @@ GREEN = "#006400"
 PURPLE = "#D8B4FE"
 
 TEHRAN = ZoneInfo("Asia/Tehran")
+UTC = ZoneInfo("UTC")
+
 STATE_FILE = "state.json"
 
-# Conventional local opening times for the four forex sessions.
-# The alert is sent 30 minutes before each local opening time.
 SESSIONS = [
     {
         "name": "SYDNEY",
@@ -75,8 +75,12 @@ def load_state():
     try:
         with open(STATE_FILE, "r", encoding="utf-8") as file:
             state = json.load(file)
+
             if isinstance(state, dict):
+                state.setdefault("session_alerts", {})
+                state.setdefault("last_analysis_date", None)
                 return state
+
     except (FileNotFoundError, json.JSONDecodeError):
         pass
 
@@ -99,12 +103,16 @@ def send_photo(filename, caption):
     with open(filename, "rb") as photo:
         response = requests.post(
             url,
-            data={"chat_id": CHANNEL_ID, "caption": caption},
+            data={
+                "chat_id": CHANNEL_ID,
+                "caption": caption
+            },
             files={"photo": photo},
             timeout=45
         )
 
     response.raise_for_status()
+
     result = response.json()
 
     if not result.get("ok"):
@@ -125,33 +133,42 @@ def send_text(message):
     )
 
     response.raise_for_status()
+
     result = response.json()
 
     if not result.get("ok"):
         raise Exception(result)
 
 
-# ================= SESSION CLOCK IMAGE =================
+# ================= SESSION CLOCK =================
 
 def create_session_clock(now_utc):
-    """ Creates a white-background, black 24-hour clock. Session arcs are colored and all labels are English. """
+
     fig = plt.figure(figsize=(10, 10), facecolor="white")
+
     ax = fig.add_subplot(111, projection="polar")
+
     ax.set_facecolor("white")
 
-    # 24-hour dial: 00:00 at top, clockwise.
     ax.set_theta_zero_location("N")
     ax.set_theta_direction(-1)
+
     ax.set_ylim(0, 1.18)
+
     ax.set_yticks([])
     ax.set_xticks([])
+
     ax.grid(False)
+
     ax.spines["polar"].set_color("#111111")
     ax.spines["polar"].set_linewidth(5)
 
-    # Hour ticks and labels.
+    # Hour labels
+
     for hour in range(24):
+
         theta = 2 * plt.pi * hour / 24
+
         major = hour % 2 == 0
 
         ax.plot(
@@ -163,6 +180,7 @@ def create_session_clock(now_utc):
         )
 
         if major:
+
             ax.text(
                 theta,
                 0.84,
@@ -174,9 +192,8 @@ def create_session_clock(now_utc):
                 color="#111111"
             )
 
-    # Session bands are approximate UTC ranges for visual orientation.
-    # Actual alert timing is calculated using each session's local timezone.
-    utc_now = now_utc.astimezone(ZoneInfo("UTC"))
+    # Session bands
+
     visual_sessions = [
         ("SYDNEY", 21, 6, "#A78BFA"),
         ("TOKYO", 0, 9, "#EAB308"),
@@ -185,8 +202,11 @@ def create_session_clock(now_utc):
     ]
 
     for name, start_hour, end_hour, color in visual_sessions:
+
         start = 2 * plt.pi * start_hour / 24
+
         duration = (end_hour - start_hour) % 24
+
         width = 2 * plt.pi * duration / 24
 
         ax.bar(
@@ -202,6 +222,7 @@ def create_session_clock(now_utc):
         )
 
         mid = start + width / 2
+
         ax.text(
             mid,
             1.125,
@@ -213,12 +234,16 @@ def create_session_clock(now_utc):
             color=color
         )
 
-    # Current UTC time hand.
+    # Current UTC hand
+
+    utc_now = now_utc.astimezone(UTC)
+
     current_hour = (
         utc_now.hour
         + utc_now.minute / 60
         + utc_now.second / 3600
     )
+
     theta_now = 2 * plt.pi * current_hour / 24
 
     ax.plot(
@@ -241,7 +266,8 @@ def create_session_clock(now_utc):
     )
 
     fig.text(
-        0.5, 0.045,
+        0.5,
+        0.045,
         "FOREX MARKET SESSIONS",
         ha="center",
         va="center",
@@ -251,8 +277,9 @@ def create_session_clock(now_utc):
     )
 
     fig.text(
-        0.5, 0.012,
-        f"Current UTC time: {utc_now.strftime('%H:%M')} | Tehran: {now_utc.astimezone(TEHRAN).strftime('%H:%M')}",
+        0.5,
+        0.012,
+        f"Current UTC: {utc_now.strftime('%H:%M')} | Tehran: {now_utc.astimezone(TEHRAN).strftime('%H:%M')}",
         ha="center",
         va="center",
         fontsize=10,
@@ -260,22 +287,29 @@ def create_session_clock(now_utc):
     )
 
     filename = "/tmp/FOREX_SESSIONS_CLOCK.png"
+
     plt.savefig(
         filename,
         dpi=180,
         facecolor="white",
         bbox_inches="tight"
     )
+
     plt.close(fig)
 
     return filename
 
 
+# ================= SESSION ALERTS =================
+
 def check_session_alerts(state):
-    now_utc = datetime.now(ZoneInfo("UTC"))
+
+    now_utc = datetime.now(UTC)
 
     for session in SESSIONS:
+
         local_tz = ZoneInfo(session["timezone"])
+
         local_now = now_utc.astimezone(local_tz)
 
         opening = local_now.replace(
@@ -284,11 +318,12 @@ def check_session_alerts(state):
             second=0,
             microsecond=0
         )
+
         alert_time = opening - timedelta(minutes=30)
 
-        # A five-minute Actions schedule may start a little late.
-        # Allow a five-minute window after the target minute.
-        delta_seconds = (local_now - alert_time).total_seconds()
+        delta_seconds = (
+            local_now - alert_time
+        ).total_seconds()
 
         if not (0 <= delta_seconds < 5 * 60):
             continue
@@ -304,7 +339,7 @@ def check_session_alerts(state):
         image_file = create_session_clock(now_utc)
 
         caption = (
-            f"â° {session['name']} SESSION STARTS IN 30 MINUTES\n\n"
+            f"\U000023F0 {session['name']} SESSION STARTS IN 30 MINUTES\n\n"
             f"Local opening time: "
             f"{opening.strftime('%H:%M')} "
             f"({session['timezone']})\n"
@@ -316,51 +351,78 @@ def check_session_alerts(state):
         send_photo(image_file, caption)
 
         state["session_alerts"][alert_key] = True
+
         save_state(state)
 
-        print("SESSION ALERT SENT:", session["name"], alert_key)
+        print(
+            "SESSION ALERT SENT:",
+            session["name"],
+            alert_key
+        )
 
 
 # ================= BINANCE DATA =================
 
 def get_binance_data(symbol, interval, limit):
+
     url = f"{BINANCE_URL}/api/v3/klines"
+
     params = {
         "symbol": symbol,
         "interval": interval,
         "limit": limit
     }
 
-    response = requests.get(url, params=params, timeout=25)
+    response = requests.get(
+        url,
+        params=params,
+        timeout=25
+    )
+
     response.raise_for_status()
+
     data = response.json()
 
-    df = pd.DataFrame(data, columns=[
-        "time", "open", "high", "low",
-        "close", "volume", "close_time",
-        "quote_volume", "trades",
-        "buy_volume", "buy_quote", "ignore"
-    ])
+    df = pd.DataFrame(
+        data,
+        columns=[
+            "time", "open", "high", "low",
+            "close", "volume", "close_time",
+            "quote_volume", "trades",
+            "buy_volume", "buy_quote", "ignore"
+        ]
+    )
 
-    df["time"] = pd.to_datetime(df["time"], unit="ms")
+    df["time"] = pd.to_datetime(
+        df["time"],
+        unit="ms"
+    )
 
     for col in ["open", "high", "low", "close"]:
         df[col] = df[col].astype(float)
 
-    return df[["time", "open", "high", "low", "close"]]
+    return df[
+        ["time", "open", "high", "low", "close"]
+    ]
 
 
 # ================= YAHOO DATA =================
 
 def get_yahoo_data(symbol, interval, period):
-    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
+
+    url = (
+        f"https://query1.finance.yahoo.com/"
+        f"v8/finance/chart/{symbol}"
+    )
 
     params = {
         "range": period,
         "interval": interval
     }
 
-    headers = {"User-Agent": "Mozilla/5.0"}
+    headers = {
+        "User-Agent": "Mozilla/5.0"
+    }
 
     response = requests.get(
         url,
@@ -370,15 +432,20 @@ def get_yahoo_data(symbol, interval, period):
     )
 
     response.raise_for_status()
+
     result = response.json()["chart"]["result"][0]
 
     timestamps = result["timestamp"]
+
     quote = result["indicators"]["quote"][0]
 
     df = pd.DataFrame({
         "time": pd.to_datetime(
-            timestamps, unit="s", utc=True
+            timestamps,
+            unit="s",
+            utc=True
         ).tz_convert(None),
+
         "open": quote["open"],
         "high": quote["high"],
         "low": quote["low"],
@@ -391,21 +458,39 @@ def get_yahoo_data(symbol, interval, period):
 # ================= GOLD DATA =================
 
 def get_gold_data(interval):
+
     errors = []
 
     for symbol in ["XAUUSD=X", "GC=F"]:
+
         try:
-            period = "60d" if interval == "1h" else "730d"
-            df = get_yahoo_data(symbol, interval, period)
+
+            period = (
+                "60d"
+                if interval == "1h"
+                else "730d"
+            )
+
+            df = get_yahoo_data(
+                symbol,
+                interval,
+                period
+            )
 
             if len(df) >= 30:
+
                 print("GOLD SOURCE:", symbol)
+
                 return df.tail(
-                    LIMIT_1H if interval == "1h" else LIMIT_12H
+                    LIMIT_1H
+                    if interval == "1h"
+                    else LIMIT_12H
                 )
 
         except Exception as e:
+
             print("GOLD ERROR:", symbol, e)
+
             errors.append(str(e))
 
     raise Exception(str(errors))
@@ -414,23 +499,43 @@ def get_gold_data(interval):
 # ================= MARKET DATA =================
 
 def get_market_data(name, interval):
+
     if name == "XAU":
         return get_gold_data(interval)
 
-    limit = LIMIT_12H if interval == "12h" else LIMIT_1H
+    limit = (
+        LIMIT_12H
+        if interval == "12h"
+        else LIMIT_1H
+    )
 
     try:
-        return get_binance_data(SYMBOLS[name], interval, limit)
+
+        return get_binance_data(
+            SYMBOLS[name],
+            interval,
+            limit
+        )
 
     except Exception as e:
-        print("BINANCE ERROR:", name, interval, e)
+
+        print(
+            "BINANCE ERROR:",
+            name,
+            interval,
+            e
+        )
 
         yahoo_symbol = {
             "BTC": "BTC-USD",
             "ETH": "ETH-USD"
         }
 
-        period = "730d" if interval == "12h" else "60d"
+        period = (
+            "730d"
+            if interval == "12h"
+            else "60d"
+        )
 
         return get_yahoo_data(
             yahoo_symbol[name],
@@ -442,6 +547,7 @@ def get_market_data(name, interval):
 # ================= SUPPORT / RESISTANCE =================
 
 def find_zones(df):
+
     supports = []
     resistances = []
 
@@ -449,6 +555,7 @@ def find_zones(df):
     lows = df["low"].values
 
     for i in range(3, len(df) - 3):
+
         if highs[i] == max(highs[i-3:i+4]):
             resistances.append(highs[i])
 
@@ -472,13 +579,19 @@ def find_zones(df):
 # ================= ORDER BLOCK =================
 
 def find_order_blocks(df):
+
     blocks = []
 
     for i in range(5, len(df) - 1):
+
         row = df.iloc[i]
+
         previous = df.iloc[max(0, i-5):i]
 
-        body = abs(row["close"] - row["open"])
+        body = abs(
+            row["close"] - row["open"]
+        )
+
         avg_body = (
             previous["close"] - previous["open"]
         ).abs().mean()
@@ -491,16 +604,20 @@ def find_order_blocks(df):
             and body > avg_body * 1.5
             and row["close"] > previous["high"].max()
         ):
+
             for j in range(i-1, max(-1, i-6), -1):
+
                 candle = df.iloc[j]
 
                 if candle["close"] < candle["open"]:
+
                     blocks.append({
                         "type": "bullish",
                         "low": candle["low"],
                         "high": candle["high"],
                         "time": candle["time"]
                     })
+
                     break
 
         elif (
@@ -508,16 +625,20 @@ def find_order_blocks(df):
             and body > avg_body * 1.5
             and row["close"] < previous["low"].min()
         ):
+
             for j in range(i-1, max(-1, i-6), -1):
+
                 candle = df.iloc[j]
 
                 if candle["close"] > candle["open"]:
+
                     blocks.append({
                         "type": "bearish",
                         "low": candle["low"],
                         "high": candle["high"],
                         "time": candle["time"]
                     })
+
                     break
 
     return blocks[-5:]
@@ -526,13 +647,16 @@ def find_order_blocks(df):
 # ================= FAIR VALUE GAP =================
 
 def find_fvg(df):
+
     gaps = []
 
     for i in range(2, len(df)):
+
         first = df.iloc[i-2]
         third = df.iloc[i]
 
         if third["low"] > first["high"]:
+
             gaps.append({
                 "type": "bullish",
                 "low": first["high"],
@@ -541,6 +665,7 @@ def find_fvg(df):
             })
 
         elif third["high"] < first["low"]:
+
             gaps.append({
                 "type": "bearish",
                 "low": third["high"],
@@ -554,11 +679,22 @@ def find_fvg(df):
 # ================= CANDLE DRAWING =================
 
 def draw_candles(ax, df, interval):
+
     dates = mdates.date2num(df["time"])
-    width = 0.35 if interval == "12h" else 0.025
+
+    width = (
+        0.35
+        if interval == "12h"
+        else 0.025
+    )
 
     for i, row in enumerate(df.itertuples()):
-        color = GREEN if row.close >= row.open else PURPLE
+
+        color = (
+            GREEN
+            if row.close >= row.open
+            else PURPLE
+        )
 
         ax.plot(
             [dates[i], dates[i]],
@@ -567,7 +703,10 @@ def draw_candles(ax, df, interval):
             linewidth=1
         )
 
-        height = abs(row.close - row.open)
+        height = abs(
+            row.close - row.open
+        )
+
         if height == 0:
             height = 0.000001
 
@@ -581,10 +720,13 @@ def draw_candles(ax, df, interval):
             facecolor=color,
             edgecolor=color
         )
+
         ax.add_patch(rect)
 
     ax.grid(alpha=0.15)
+
     ax.xaxis_date()
+
     ax.xaxis.set_major_formatter(
         mdates.DateFormatter("%m-%d %H:%M")
     )
@@ -593,17 +735,24 @@ def draw_candles(ax, df, interval):
 # ================= DRAW OB =================
 
 def draw_order_blocks(ax, df):
+
     blocks = find_order_blocks(df)
-    last_date = mdates.date2num(df["time"].iloc[-1])
+
+    last_date = mdates.date2num(
+        df["time"].iloc[-1]
+    )
 
     for block in blocks:
+
         color = (
             "#00A86B"
             if block["type"] == "bullish"
             else "#E53935"
         )
 
-        start = mdates.date2num(block["time"])
+        start = mdates.date2num(
+            block["time"]
+        )
 
         ax.add_patch(
             Rectangle(
@@ -621,17 +770,24 @@ def draw_order_blocks(ax, df):
 # ================= DRAW FVG =================
 
 def draw_fvg(ax, df):
+
     gaps = find_fvg(df)
-    last_date = mdates.date2num(df["time"].iloc[-1])
+
+    last_date = mdates.date2num(
+        df["time"].iloc[-1]
+    )
 
     for gap in gaps:
+
         color = (
             "#00C853"
             if gap["type"] == "bullish"
             else "#FF5252"
         )
 
-        start = mdates.date2num(gap["time"])
+        start = mdates.date2num(
+            gap["time"]
+        )
 
         ax.add_patch(
             Rectangle(
@@ -645,24 +801,35 @@ def draw_fvg(ax, df):
         )
 
 
-# ================= CREATE COMBINED CHART =================
+# ================= CREATE CHART =================
 
 def create_chart(name, df12, df1):
+
     fig, axes = plt.subplots(
-        1, 2,
+        1,
+        2,
         figsize=(20, 9),
-        gridspec_kw={"width_ratios": [1, 1]}
+        gridspec_kw={
+            "width_ratios": [1, 1]
+        }
     )
 
     ax12, ax1 = axes
 
-    draw_candles(ax12, df12, "12h")
+    draw_candles(
+        ax12,
+        df12,
+        "12h"
+    )
 
     supports, resistances = find_zones(df12)
+
     price = df12["close"].iloc[-1]
+
     zone_width = price * 0.0015
 
     for level in supports:
+
         ax12.axhspan(
             level - zone_width,
             level + zone_width,
@@ -671,6 +838,7 @@ def create_chart(name, df12, df1):
         )
 
     for level in resistances:
+
         ax12.axhspan(
             level - zone_width,
             level + zone_width,
@@ -678,18 +846,37 @@ def create_chart(name, df12, df1):
             alpha=0.2
         )
 
-    ax12.set_title("12H | SUPPORT & RESISTANCE", fontsize=13)
+    ax12.set_title(
+        "12H | SUPPORT & RESISTANCE",
+        fontsize=13
+    )
 
-    draw_candles(ax1, df1, "1h")
-    draw_order_blocks(ax1, df1)
-    draw_fvg(ax1, df1)
+    draw_candles(
+        ax1,
+        df1,
+        "1h"
+    )
 
-    ax1.set_title("1H | ORDER BLOCK & FVG", fontsize=13)
+    draw_order_blocks(
+        ax1,
+        df1
+    )
+
+    draw_fvg(
+        ax1,
+        df1
+    )
+
+    ax1.set_title(
+        "1H | ORDER BLOCK & FVG",
+        fontsize=13
+    )
 
     price = df1["close"].iloc[-1]
 
     fig.text(
-        0.5, 0.025,
+        0.5,
+        0.025,
         f"{name} | ${price:,.4f}",
         ha="center",
         fontsize=17,
@@ -711,69 +898,102 @@ def create_chart(name, df12, df1):
     )
 
     plt.close(fig)
+
     return filename, price
 
 
 # ================= ANALYSIS =================
 
 def analyze(name):
+
     print("Analyzing:", name)
 
-    df12 = get_market_data(name, "12h")
-    df1 = get_market_data(name, "1h")
+    df12 = get_market_data(
+        name,
+        "12h"
+    )
+
+    df1 = get_market_data(
+        name,
+        "1h"
+    )
 
     if len(df12) < 30 or len(df1) < 30:
         raise Exception("Insufficient market data")
 
-    filename, price = create_chart(name, df12, df1)
-
-    caption = (
-        f"ðŸ“Š {name}\n"
-        f"ðŸ’° Current Price: ${price:,.4f}"
+    filename, price = create_chart(
+        name,
+        df12,
+        df1
     )
 
-    send_photo(filename, caption)
+    caption = (
+        f"\U0001F4CA {name}\n"
+        f"\U0001F4B0 Current Price: ${price:,.4f}"
+    )
+
+    send_photo(
+        filename,
+        caption
+    )
+
     print("SUCCESS:", name)
 
 
+# ================= DAILY ANALYSIS =================
+
 def run_daily_analysis(state):
+
     now_tehran = datetime.now(TEHRAN)
+
     today = now_tehran.date().isoformat()
 
-    # Run once per Tehran calendar day, at or after 15:00.
     if now_tehran.hour < 15:
         return
 
     if state.get("last_analysis_date") == today:
         return
 
-    assets = ["BTC", "ETH", "XAU"]
+    assets = [
+        "BTC",
+        "ETH",
+        "XAU"
+    ]
 
     for name in assets:
+
         try:
             analyze(name)
+
         except Exception as e:
-            print(f"ERROR {name}: {e}")
+
+            print(
+                f"ERROR {name}: {e}"
+            )
 
         time.sleep(3)
 
     state["last_analysis_date"] = today
+
     save_state(state)
-    print("DAILY ANALYSIS COMPLETED:", today)
+
+    print(
+        "DAILY ANALYSIS COMPLETED:",
+        today
+    )
 
 
 # ================= MAIN =================
 
 def main():
+
     if not BOT_TOKEN or not CHANNEL_ID:
         raise Exception("Telegram credentials missing")
 
     state = load_state()
 
-    # Session alerts are checked on every GitHub Actions run.
     check_session_alerts(state)
 
-    # Market report runs once daily after 15:00 Tehran time.
     run_daily_analysis(state)
 
 
