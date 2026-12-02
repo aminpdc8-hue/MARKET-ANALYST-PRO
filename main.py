@@ -1322,11 +1322,11 @@ def check_session_alerts(state):
                 f"TIMEZONE: {session['timezone']}"
             )
 
-            success = send_photo(
+                        success = send_photo(
                 image_file,
                 caption
             )
 
             if success:
-
-                state["session_alerts"][alert_key] =
+                state["session_alerts"][alert_key] = True
+                save_state(state)
