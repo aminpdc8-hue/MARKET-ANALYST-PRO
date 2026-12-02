@@ -22,11 +22,13 @@ BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 CHANNEL_ID = os.getenv("TELEGRAM_CHANNEL_ID")
 
 BINANCE_URL = "https://data-api.binance.vision"
+BINANCE_API = "https://api.binance.com"
+
+COINGECKO_URL = "https://api.coingecko.com/api/v3"
 
 STATE_FILE = "state.json"
 
 UTC = timezone.utc
-TEHRAN = ZoneInfo("Asia/Tehran")
 
 GREEN = "#006400"
 PURPLE = "#D8B4FE"
@@ -35,14 +37,6 @@ BLUE = "#00BFFF"
 BG = "#101820"
 WHITE = "#FFFFFF"
 GRAY = "#9AA4AE"
-
-SYMBOLS = {
-    "BTC": "BTCUSDT",
-    "ETH": "ETHUSDT",
-    "HYPE": "HYPEUSDT",
-    "XAU": "XAUUSD=X",
-    "XAG": "XAGUSD=X"
-}
 
 TIMEFRAMES = [
     "1m",
@@ -55,6 +49,30 @@ TIMEFRAMES = [
 LIMIT = 150
 
 MIN_RR = 1.5
+
+TOP_COINS_COUNT = 20
+
+MAX_LEVERAGE = 10
+
+REQUEST_TIMEOUT = 25
+
+STABLECOINS = {
+    "USDT", "USDC", "BUSD", "FDUSD",
+    "TUSD", "USDP", "DAI", "USDE",
+    "USDD", "UST", "USTC", "FRAX",
+    "PYUSD", "EURC", "USD1", "GUSD",
+    "USDS", "RLUSD", "USDG"
+}
+
+LEVERAGED_SUFFIXES = (
+    "UP", "DOWN", "BULL", "BEAR"
+)
+
+SESSION = requests.Session()
+
+SESSION.headers.update({
+    "User-Agent": "Mozilla/5.0 MARKET-ANALYST-PRO"
+})
 
 
 # =====================================================
@@ -159,7 +177,7 @@ def send_photo(image_file, caption=""):
 
         with open(image_file, "rb") as photo:
 
-            response = requests.post(
+            response = SESSION.post(
                 url,
                 data={
                     "chat_id": CHANNEL_ID,
@@ -188,34 +206,188 @@ def send_photo(image_file, caption=""):
         return False
 
 
-def send_text(message):
+# =====================================================
+# TOP 20 COINS
+# =====================================================
 
-    if not BOT_TOKEN or not CHANNEL_ID:
-        return False
-
-    url = (
-        f"https://api.telegram.org/"
-        f"bot{BOT_TOKEN}/sendMessage"
-    )
+def get_binance_trading_symbols():
 
     try:
 
-        response = requests.post(
+        url = f"{BINANCE_API}/api/v3/exchangeInfo"
+
+        response = SESSION.get(
             url,
-            data={
-                "chat_id": CHANNEL_ID,
-                "text": message
-            },
-            timeout=30
+            timeout=REQUEST_TIMEOUT
         )
 
-        return response.json().get("ok", False)
+        response.raise_for_status()
+
+        data = response.json()
+
+        available = set()
+
+        for item in data.get("symbols", []):
+
+            if item.get("status") != "TRADING":
+                continue
+
+            if item.get("quoteAsset") != "USDT":
+                continue
+
+            if item.get("isSpotTradingAllowed") is False:
+                continue
+
+            base = item.get("baseAsset", "").upper()
+
+            if not base:
+                continue
+
+            if base in STABLECOINS:
+                continue
+
+            if base.endswith(LEVERAGED_SUFFIXES):
+                continue
+
+            available.add(base)
+
+        print(
+            "BINANCE USDT PAIRS:",
+            len(available)
+        )
+
+        return available
 
     except Exception as e:
 
-        print("SEND TEXT ERROR:", e)
+        print("BINANCE EXCHANGE INFO ERROR:", e)
 
-        return False
+        return None
+
+
+def get_top_market_coins():
+
+    print("GETTING TOP MARKET COINS...")
+
+    available = get_binance_trading_symbols()
+
+    if available is None:
+
+        print("CANNOT VERIFY BINANCE SYMBOLS")
+
+        return {}
+
+    try:
+
+        url = f"{COINGECKO_URL}/coins/markets"
+
+        response = SESSION.get(
+            url,
+            params={
+                "vs_currency": "usd",
+                "order": "market_cap_desc",
+                "per_page": 100,
+                "page": 1,
+                "sparkline": "false"
+            },
+            timeout=REQUEST_TIMEOUT
+        )
+
+        response.raise_for_status()
+
+        coins = response.json()
+
+        selected = {}
+
+        for coin in coins:
+
+            symbol = coin.get(
+                "symbol",
+                ""
+            ).upper()
+
+            name = coin.get(
+                "name",
+                ""
+            )
+
+            if not symbol:
+                continue
+
+            if symbol in STABLECOINS:
+                continue
+
+            if symbol.endswith(LEV ERAGED_SUFFIXES):
+                continue
+
+            if symbol not in available:
+                continue
+
+            if symbol in selected:
+                continue
+
+            selected[symbol] = f"{symbol}USDT"
+
+            if len(selected) >= TOP_COINS_COUNT:
+                break
+
+        if len(selected) < TOP_COINS_COUNT:
+
+            print(
+                "WARNING: ONLY",
+                len(selected),
+                "ELIGIBLE TOP COINS FOUND"
+            )
+
+        print(
+            "TOP MARKET COINS:",
+            list(selected.keys())
+        )
+
+        return selected
+
+    except Exception as e:
+
+        print("COINGECKO ERROR:", e)
+
+        return {}
+
+
+# =====================================================
+# ASSET LIST
+# =====================================================
+
+def get_all_symbols():
+
+    top_coins = get_top_market_coins()
+
+    symbols = {}
+
+    for name, pair in top_coins.items():
+
+        symbols[name] = pair
+
+    # HYPE always included if Binance pair exists
+
+    if "HYPE" not in symbols:
+
+        available = get_binance_trading_symbols()
+
+        if available and "HYPE" in available:
+
+            symbols["HYPE"] = "HYPEUSDT"
+
+    # Precious metals
+
+    symbols["XAU"] = "XAUUSD=X"
+
+    symbols["XAG"] = "XAGUSD=X"
+
+    print("FINAL SYMBOL LIST:")
+
+    print(list(symbols.keys()))
+
+    return symbols
 
 
 # =====================================================
@@ -228,14 +400,14 @@ def get_binance_data(symbol, interval, limit=150):
 
         url = f"{BINANCE_URL}/api/v3/klines"
 
-        response = requests.get(
+        response = SESSION.get(
             url,
             params={
                 "symbol": symbol,
                 "interval": interval,
                 "limit": limit
             },
-            timeout=25
+            timeout=REQUEST_TIMEOUT
         )
 
         response.raise_for_status()
@@ -336,23 +508,18 @@ def get_yahoo_data(symbol, interval):
             "60d"
         )
 
-        # آدرس اصلاح‌شده Yahoo Finance
-
         url = (
             f"https://query1.finance.yahoo.com/"
             f"v8/finance/chart/{symbol}"
         )
 
-        response = requests.get(
+        response = SESSION.get(
             url,
             params={
                 "range": period,
                 "interval": yahoo_interval
             },
-            headers={
-                "User-Agent": "Mozilla/5.0"
-            },
-            timeout=30
+            timeout=REQUEST_TIMEOUT
         )
 
         response.raise_for_status()
@@ -430,30 +597,14 @@ def get_yahoo_data(symbol, interval):
 # MARKET DATA ROUTER
 # =====================================================
 
-def get_market_data(name, interval):
+def get_market_data(name, symbol, interval):
 
-    if name in ["BTC", "ETH", "HYPE"]:
-
-        symbol = SYMBOLS[name]
+    if name not in ["XAU", "XAG"]:
 
         data = get_binance_data(
             symbol,
             interval,
             LIMIT
-        )
-
-        if data is not None and len(data) >= 60:
-            return data
-
-        yahoo_symbols = {
-            "BTC": "BTC-USD",
-            "ETH": "ETH-USD",
-            "HYPE": "HYPE-USD"
-        }
-
-        data = get_yahoo_data(
-            yahoo_symbols[name],
-            interval
         )
 
         if data is not None and len(data) >= 60:
@@ -468,21 +619,17 @@ def get_market_data(name, interval):
             "GC=F"
         ]
 
-    elif name == "XAG":
+    else:
 
         yahoo_symbols = [
             "XAGUSD=X",
             "SI=F"
         ]
 
-    else:
-
-        return None
-
-    for symbol in yahoo_symbols:
+    for yahoo_symbol in yahoo_symbols:
 
         data = get_yahoo_data(
-            symbol,
+            yahoo_symbol,
             interval
         )
 
@@ -533,12 +680,52 @@ def calculate_indicators(df):
 
 
 # =====================================================
+# SUGGESTED LEVERAGE
+# =====================================================
+
+def calculate_leverage(entry, atr):
+
+    if entry <= 0 or atr <= 0:
+
+        return 1
+
+    volatility = (
+        atr / entry
+    ) * 100
+
+    if volatility <= 0.25:
+
+        leverage = 10
+
+    elif volatility <= 0.50:
+
+        leverage = 5
+
+    elif volatility <= 1.00:
+
+        leverage = 3
+
+    elif volatility <= 2.00:
+
+        leverage = 2
+
+    else:
+
+        leverage = 1
+
+    return min(
+        leverage,
+        MAX_LEVERAGE
+    )
+
+
+# =====================================================
 # ORDER BLOCK
 # =====================================================
 
 def detect_order_block(df, direction):
 
-    recent = df.iloc[-13:-1]
+    recent = df.iloc[-13:-2]
 
     if direction == "LONG":
 
@@ -569,12 +756,14 @@ def detect_order_block(df, direction):
 
 def detect_fvg(df):
 
-    if len(df) < 3:
+    if len(df) < 5:
         return None
 
-    a = df.iloc[-3]
+    # Closed candles only
 
-    c = df.iloc[-1]
+    a = df.iloc[-4]
+
+    c = df.iloc[-2]
 
     if a["high"] < c["low"]:
 
@@ -601,7 +790,7 @@ def detect_fvg(df):
 
 def get_support_resistance(df):
 
-    recent = df.iloc[-50:]
+    recent = df.iloc[-51:-1]
 
     support = float(
         recent["low"].min()
@@ -624,8 +813,6 @@ def detect_signal(df):
         return None
 
     df = calculate_indicators(df)
-
-    # آخرین کندل بسته‌شده
 
     last = df.iloc[-2]
 
@@ -746,6 +933,11 @@ def detect_signal(df):
     if rr < MIN_RR:
         return None
 
+    leverage = calculate_leverage(
+        entry,
+        atr
+    )
+
     return {
         "direction": direction,
         "entry": entry,
@@ -754,6 +946,7 @@ def detect_signal(df):
         "tp2": tp2,
         "tp3": tp3,
         "atr": atr,
+        "leverage": leverage,
         "support": support,
         "resistance": resistance,
         "order_block": order_block,
@@ -887,7 +1080,7 @@ def create_signal_chart(
         ax.text(
             len(df) + 1,
             price,
-            f"{label}: {price:.5f}",
+            f"{label}: {price:.6g}",
             color=WHITE,
             fontsize=9,
             va="center"
@@ -966,11 +1159,12 @@ def create_signal_chart(
     # INFORMATION BOX
 
     info = (
-        f"ENTRY: {signal['entry']:.5f}\n"
-        f"STOP LOSS: {signal['stop']:.5f}\n"
-        f"TP1: {signal['tp1']:.5f}\n"
-        f"TP2: {signal['tp2']:.5f}\n"
-        f"TP3: {signal['tp3']:.5f}"
+        f"ENTRY: {signal['entry']:.6g}\n"
+        f"STOP LOSS: {signal['stop']:.6g}\n"
+        f"TP1: {signal['tp1']:.6g}\n"
+        f"TP2: {signal['tp2']:.6g}\n"
+        f"TP3: {signal['tp3']:.6g}\n"
+        f"LEVERAGE: {signal['leverage']}x"
     )
 
     ax.text(
@@ -1030,9 +1224,9 @@ def create_signal_chart(
 # SIGNAL ENGINE
 # =====================================================
 
-def check_signals(state):
+def check_signals(state, symbols):
 
-    for name in SYMBOLS:
+    for name, symbol in symbols.items():
 
         for interval in TIMEFRAMES:
 
@@ -1048,6 +1242,7 @@ def check_signals(state):
 
                 df = get_market_data(
                     name,
+                    symbol,
                     interval
                 )
 
@@ -1096,8 +1291,6 @@ def check_signals(state):
                     signal
                 )
 
-                # فقط تصویر، بدون متن جداگانه
-
                 success = send_photo(
                     image_file,
                     ""
@@ -1113,14 +1306,16 @@ def check_signals(state):
                         "SIGNAL SENT:",
                         name,
                         interval,
-                        signal["direction"]
+                        signal["direction"],
+                        "LEVERAGE:",
+                        signal["leverage"]
                     )
 
                 if image_file and os.path.exists(image_file):
 
                     os.remove(image_file)
 
-                time.sleep(1)
+                time.sleep(0.5)
 
             except Exception as e:
 
@@ -1321,7 +1516,7 @@ def check_session_alerts(state):
 
 
 # =====================================================
-# DAILY CLEANUP
+# CLEANUP
 # =====================================================
 
 def cleanup_old_signals(state):
@@ -1352,7 +1547,7 @@ def main():
 
     print("====================================")
 
-    print("MARKET ANALYST PRO STARTED")
+    print("MARKET ANALYST PRO V3 STARTED")
 
     print("====================================")
 
@@ -1366,13 +1561,24 @@ def main():
 
     check_session_alerts(state)
 
-    check_signals(state)
+    symbols = get_all_symbols()
+
+    if symbols:
+
+        check_signals(
+            state,
+            symbols
+        )
+
+    else:
+
+        print("NO VERIFIED CRYPTO SYMBOLS")
 
     cleanup_old_signals(state)
 
     print("====================================")
 
-    print("MARKET ANALYST PRO FINISHED")
+    print("MARKET ANALYST PRO V3 FINISHED")
 
     print("====================================")
 
