@@ -1,4 +1,7 @@
 {
-  "session_alerts": {},
-  "last_analysis_date": "2026-12-01"
+    "session_alerts": {
+        "SYDNEY_2026-12-03": true
+    },
+    "last_analysis_date": "2026-12-01",
+    "signal_alerts": {}
 }
