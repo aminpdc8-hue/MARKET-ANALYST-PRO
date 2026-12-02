@@ -9,9 +9,10 @@ matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
 
-from matplotlib.patches import Rectangle
+from matplotlib.patches import Rectangle, Circle
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
+from math import sin, cos, pi
 
 
 # =====================================================
@@ -22,8 +23,8 @@ BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 CHANNEL_ID = os.getenv("TELEGRAM_CHANNEL_ID")
 
 BINANCE_URL = "https://data-api.binance.vision"
-BINANCE_API = "https://api.binance.com"
 COINGECKO_URL = "https://api.coingecko.com/api/v3"
+COINPAPRIKA_URL = "https://api.coinpaprika.com/v1"
 
 STATE_FILE = "state.json"
 
@@ -36,14 +37,9 @@ BLUE = "#00BFFF"
 BG = "#101820"
 WHITE = "#FFFFFF"
 GRAY = "#9AA4AE"
+GOLD = "#FFB300"
 
-TIMEFRAMES = [
-    "1m",
-    "5m",
-    "15m",
-    "1h",
-    "4h"
-]
+TIMEFRAMES = ["1m", "5m", "15m", "1h", "4h"]
 
 LIMIT = 150
 MIN_RR = 1.5
@@ -59,19 +55,16 @@ STABLECOINS = {
     "USDS", "RLUSD", "USDG"
 }
 
-LEVERAGED_SUFFIXES = (
-    "UP", "DOWN", "BULL", "BEAR"
-)
+LEVERAGED_SUFFIXES = ("UP", "DOWN", "BULL", "BEAR")
 
 SESSION = requests.Session()
-
 SESSION.headers.update({
     "User-Agent": "Mozilla/5.0 MARKET-ANALYST-PRO"
 })
 
 
 # =====================================================
-# SESSIONS
+# FOREX SESSIONS
 # =====================================================
 
 SESSIONS = [
@@ -79,25 +72,33 @@ SESSIONS = [
         "name": "SYDNEY",
         "timezone": "Australia/Sydney",
         "open_hour": 8,
-        "open_minute": 0
+        "open_minute": 0,
+        "close_hour": 17,
+        "color": "#FF9800"
     },
     {
         "name": "TOKYO",
         "timezone": "Asia/Tokyo",
         "open_hour": 9,
-        "open_minute": 0
+        "open_minute": 0,
+        "close_hour": 18,
+        "color": "#2196F3"
     },
     {
         "name": "LONDON",
         "timezone": "Europe/London",
         "open_hour": 8,
-        "open_minute": 0
+        "open_minute": 0,
+        "close_hour": 17,
+        "color": "#4CAF50"
     },
     {
         "name": "NEW YORK",
         "timezone": "America/New_York",
         "open_hour": 8,
-        "open_minute": 0
+        "open_minute": 0,
+        "close_hour": 17,
+        "color": "#9C27B0"
     }
 ]
 
@@ -108,46 +109,40 @@ SESSIONS = [
 
 def load_state():
 
-    default_state = {
+    default = {
         "session_alerts": {},
         "signal_alerts": {},
         "last_analysis_date": None
     }
 
     if not os.path.exists(STATE_FILE):
-        return default_state
+        return default
 
     try:
-
         with open(STATE_FILE, "r") as f:
             state = json.load(f)
 
-        for key, value in default_state.items():
+        for key, value in default.items():
             state.setdefault(key, value)
 
         return state
 
     except Exception as e:
-
         print("STATE ERROR:", e)
-
-        return default_state
+        return default
 
 
 def save_state(state):
 
     try:
+        temp = STATE_FILE + ".tmp"
 
-        with open(STATE_FILE, "w") as f:
+        with open(temp, "w") as f:
+            json.dump(state, f, indent=4)
 
-            json.dump(
-                state,
-                f,
-                indent=4
-            )
+        os.replace(temp, STATE_FILE)
 
     except Exception as e:
-
         print("SAVE STATE ERROR:", e)
 
 
@@ -158,18 +153,12 @@ def save_state(state):
 def send_photo(image_file, caption=""):
 
     if not BOT_TOKEN or not CHANNEL_ID:
-
         print("TELEGRAM CONFIG MISSING")
-
         return False
 
-    url = (
-        f"https://api.telegram.org/"
-        f"bot{BOT_TOKEN}/sendPhoto"
-    )
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto"
 
     try:
-
         with open(image_file, "rb") as photo:
 
             response = SESSION.post(
@@ -178,38 +167,31 @@ def send_photo(image_file, caption=""):
                     "chat_id": CHANNEL_ID,
                     "caption": caption
                 },
-                files={
-                    "photo": photo
-                },
+                files={"photo": photo},
                 timeout=60
             )
 
         result = response.json()
 
         if not result.get("ok"):
-
             print("TELEGRAM ERROR:", result)
-
             return False
 
         return True
 
     except Exception as e:
-
         print("SEND PHOTO ERROR:", e)
-
         return False
 
 
 # =====================================================
-# BINANCE TRADING SYMBOLS
+# BINANCE EXCHANGE INFO
 # =====================================================
 
 def get_binance_trading_symbols():
 
     try:
-
-        url = f"{BINANCE_API}/api/v3/exchangeInfo"
+        url = f"{BINANCE_URL}/api/v3/exchangeInfo"
 
         response = SESSION.get(
             url,
@@ -233,10 +215,7 @@ def get_binance_trading_symbols():
             if item.get("isSpotTradingAllowed") is False:
                 continue
 
-            base = item.get(
-                "baseAsset",
-                ""
-            ).upper()
+            base = item.get("baseAsset", "").upper()
 
             if not base:
                 continue
@@ -244,47 +223,27 @@ def get_binance_trading_symbols():
             if base in STABLECOINS:
                 continue
 
-            # حذف توکن‌های اهرمی
             if base.endswith(LEVERAGED_SUFFIXES):
                 continue
 
             available.add(base)
 
-        print(
-            "BINANCE USDT PAIRS:",
-            len(available)
-        )
+        print("BINANCE USDT PAIRS:", len(available))
 
         return available
 
     except Exception as e:
-
-        print(
-            "BINANCE EXCHANGE INFO ERROR:",
-            e
-        )
-
+        print("BINANCE EXCHANGE INFO ERROR:", e)
         return None
 
 
 # =====================================================
-# TOP 20 MARKET CAP
+# COINGECKO MARKET RANKING
 # =====================================================
 
-def get_top_market_coins():
-
-    print("GETTING TOP MARKET COINS...")
-
-    available = get_binance_trading_symbols()
-
-    if available is None:
-
-        print("CANNOT VERIFY BINANCE SYMBOLS")
-
-        return {}
+def get_coingecko_coins():
 
     try:
-
         url = f"{COINGECKO_URL}/coins/markets"
 
         response = SESSION.get(
@@ -301,61 +260,98 @@ def get_top_market_coins():
 
         response.raise_for_status()
 
-        coins = response.json()
-
-        selected = {}
-
-        for coin in coins:
-
-            symbol = coin.get(
-                "symbol",
-                ""
-            ).upper()
-
-            if not symbol:
-                continue
-
-            if symbol in STABLECOINS:
-                continue
-
-            if symbol.endswith(LEVERAGED_SUFFIXES):
-                continue
-
-            if symbol not in available:
-                continue
-
-            # جلوگیری از انتخاب نمادهای تکراری
-            if symbol in selected:
-                continue
-
-            selected[symbol] = f"{symbol}USDT"
-
-            if len(selected) >= TOP_COINS_COUNT:
-                break
-
-        print(
-            "SELECTED TOP COINS:",
-            list(selected.keys())
-        )
-
-        print(
-            "TOTAL SELECTED:",
-            len(selected)
-        )
-
-        if len(selected) < TOP_COINS_COUNT:
-
-            print(
-                "WARNING: LESS THAN 20 ELIGIBLE COINS FOUND"
-            )
-
-        return selected
+        return response.json()
 
     except Exception as e:
-
         print("COINGECKO ERROR:", e)
+        return None
 
+
+# =====================================================
+# COINPAPRIKA FALLBACK
+# =====================================================
+
+def get_coinpaprika_coins():
+
+    try:
+        url = f"{COINPAPRIKA_URL}/tickers"
+
+        response = SESSION.get(
+            url,
+            params={"quotes": "USD"},
+            timeout=REQUEST_TIMEOUT
+        )
+
+        response.raise_for_status()
+
+        data = response.json()
+
+        return sorted(
+            data,
+            key=lambda x: x.get("rank") or 999999
+        )
+
+    except Exception as e:
+        print("COINPAPRIKA ERROR:", e)
+        return None
+
+
+# =====================================================
+# TOP 20 COINS
+# =====================================================
+
+def get_top_market_coins():
+
+    print("GETTING TOP MARKET COINS...")
+
+    available = get_binance_trading_symbols()
+
+    if available is None:
+        print("CANNOT VERIFY BINANCE SYMBOLS")
         return {}
+
+    coins = get_coingecko_coins()
+    source = "COINGECKO"
+
+    if not coins:
+        coins = get_coinpaprika_coins()
+        source = "COINPAPRIKA"
+
+    if not coins:
+        print("NO MARKET RANKING SOURCE")
+        return {}
+
+    selected = {}
+
+    for coin in coins:
+
+        symbol = coin.get("symbol", "").upper()
+
+        if not symbol:
+            continue
+
+        if symbol in STABLECOINS:
+            continue
+
+        if symbol.endswith(LEVERAGED_SUFFIXES):
+            continue
+
+        if symbol not in available:
+            continue
+
+        if symbol in selected:
+            continue
+
+        selected[symbol] = f"{symbol}USDT"
+
+        if len(selected) >= TOP_COINS_COUNT:
+            break
+
+    print("RANKING SOURCE:", source)
+    print("SELECTED COINS:", list(selected.keys()))
+    print("TOTAL SELECTED:", len(selected))
+
+    return selected
 
 
 # =====================================================
@@ -364,44 +360,29 @@ def get_top_market_coins():
 
 def get_all_symbols():
 
-    top_coins = get_top_market_coins()
+    symbols = get_top_market_coins()
 
-    symbols = {}
+    available = get_binance_trading_symbols()
 
-    for name, pair in top_coins.items():
+    if available and "HYPE" in available:
+        symbols["HYPE"] = "HYPEUSDT"
 
-        symbols[name] = pair
-
-    # حفظ HYPE حتی اگر خارج از 20 ارز برتر باشد
-
-    if "HYPE" not in symbols:
-
-        available = get_binance_trading_symbols()
-
-        if available and "HYPE" in available:
-
-            symbols["HYPE"] = "HYPEUSDT"
-
-    # طلا و نقره
-
-    symbols["XAU"] = "XAUUSD=X"
-    symbols["XAG"] = "XAGUSD=X"
+    symbols["XAU"] = "GC=F"
+    symbols["XAG"] = "SI=F"
 
     print("FINAL SYMBOL LIST:")
-
     print(list(symbols.keys()))
 
     return symbols
 
 
 # =====================================================
-# BINANCE DATA
+# BINANCE MARKET DATA
 # =====================================================
 
 def get_binance_data(symbol, interval, limit=150):
 
     try:
-
         url = f"{BINANCE_URL}/api/v3/klines"
 
         response = SESSION.get(
@@ -418,27 +399,16 @@ def get_binance_data(symbol, interval, limit=150):
 
         data = response.json()
 
-        if not isinstance(data, list):
-            return None
-
-        if len(data) < 60:
+        if not isinstance(data, list) or len(data) < 60:
             return None
 
         df = pd.DataFrame(
             data,
             columns=[
-                "time",
-                "open",
-                "high",
-                "low",
-                "close",
-                "volume",
-                "close_time",
-                "quote_volume",
-                "trades",
-                "taker_buy",
-                "taker_quote",
-                "ignore"
+                "time", "open", "high", "low",
+                "close", "volume", "close_time",
+                "quote_volume", "trades",
+                "taker_buy", "taker_quote", "ignore"
             ]
         )
 
@@ -448,153 +418,120 @@ def get_binance_data(symbol, interval, limit=150):
             utc=True
         )
 
-        for col in [
-            "open",
-            "high",
-            "low",
-            "close",
-            "volume"
-        ]:
-
+        for col in ["open", "high", "low", "close", "volume"]:
             df[col] = pd.to_numeric(
                 df[col],
                 errors="coerce"
             )
 
         df = df[
-            [
-                "time",
-                "open",
-                "high",
-                "low",
-                "close",
-                "volume"
-            ]
+            ["time", "open", "high", "low", "close", "volume"]
         ]
 
         return df.dropna().reset_index(drop=True)
 
     except Exception as e:
-
-        print(
-            "BINANCE DATA ERROR:",
-            symbol,
-            interval,
-            e
-        )
-
+        print("BINANCE DATA ERROR:", symbol, interval, e)
         return None
 
 
 # =====================================================
-# YAHOO DATA
+# YAHOO MARKET DATA
 # =====================================================
 
 def get_yahoo_data(symbol, interval):
 
-    try:
+    period_map = {
+        "1m": "1d",
+        "5m": "5d",
+        "15m": "30d",
+        "1h": "60d",
+        "4h": "60d"
+    }
 
-        period_map = {
-            "1m": "1d",
-            "5m": "5d",
-            "15m": "30d",
-            "1h": "60d",
-            "4h": "60d"
-        }
+    yahoo_interval = "1h" if interval == "4h" else interval
 
-        yahoo_interval = interval
+    hosts = [
+        "https://query1.finance.yahoo.com",
+        "https://query2.finance.yahoo.com"
+    ]
 
-        if interval == "4h":
-            yahoo_interval = "1h"
+    for host in hosts:
 
-        period = period_map.get(
-            interval,
-            "60d"
-        )
+        try:
+            url = f"{host}/v8/finance/chart/{symbol}"
 
-        url = (
-            f"https://query1.finance.yahoo.com/"
-            f"v8/finance/chart/{symbol}"
-        )
-
-        response = SESSION.get(
-            url,
-            params={
-                "range": period,
-                "interval": yahoo_interval
-            },
-            timeout=REQUEST_TIMEOUT
-        )
-
-        response.raise_for_status()
-
-        result = response.json()["chart"]["result"]
-
-        if not result:
-            return None
-
-        item = result[0]
-
-        timestamps = item.get("timestamp")
-
-        if not timestamps:
-            return None
-
-        quote = item["indicators"]["quote"][0]
-
-        df = pd.DataFrame({
-            "time": pd.to_datetime(
-                timestamps,
-                unit="s",
-                utc=True
-            ),
-            "open": quote["open"],
-            "high": quote["high"],
-            "low": quote["low"],
-            "close": quote["close"],
-            "volume": quote.get(
-                "volume",
-                [0] * len(timestamps)
-            )
-        })
-
-        df = df.dropna(
-            subset=[
-                "open",
-                "high",
-                "low",
-                "close"
-            ]
-        )
-
-        if interval == "4h":
-
-            df = (
-                df.set_index("time")
-                .resample("4h")
-                .agg({
-                    "open": "first",
-                    "high": "max",
-                    "low": "min",
-                    "close": "last",
-                    "volume": "sum"
-                })
-                .dropna()
-                .reset_index()
+            response = SESSION.get(
+                url,
+                params={
+                    "range": period_map[interval],
+                    "interval": yahoo_interval
+                },
+                timeout=REQUEST_TIMEOUT
             )
 
-        return df.reset_index(drop=True)
+            response.raise_for_status()
 
-    except Exception as e:
+            payload = response.json()
 
-        print(
-            "YAHOO DATA ERROR:",
-            symbol,
-            interval,
-            e
-        )
+            result = payload.get("chart", {}).get("result")
 
-        return None
+            if not result:
+                continue
+
+            item = result[0]
+
+            timestamps = item.get("timestamp")
+
+            if not timestamps:
+                continue
+
+            quote = item["indicators"]["quote"][0]
+
+            df = pd.DataFrame({
+                "time": pd.to_datetime(
+                    timestamps,
+                    unit="s",
+                    utc=True
+                ),
+                "open": quote["open"],
+                "high": quote["high"],
+                "low": quote["low"],
+                "close": quote["close"],
+                "volume": quote.get(
+                    "volume",
+                    [0] * len(timestamps)
+                )
+            })
+
+            df = df.dropna(
+                subset=["open", "high", "low", "close"]
+            )
+
+            if interval == "4h":
+
+                df = (
+                    df.set_index("time")
+                    .resample("4h")
+                    .agg({
+                        "open": "first",
+                        "high": "max",
+                        "low": "min",
+                        "close": "last",
+                        "volume": "sum"
+                    })
+                    .dropna()
+                    .reset_index()
+                )
+
+            if len(df) >= 60:
+                print("YAHOO DATA OK:", symbol, interval)
+                return df.reset_index(drop=True)
+
+        except Exception as e:
+            print("YAHOO ERROR:", symbol, interval, e)
+
+    return None
 
 
 # =====================================================
@@ -604,38 +541,17 @@ def get_yahoo_data(symbol, interval):
 def get_market_data(name, symbol, interval):
 
     if name not in ["XAU", "XAG"]:
+        return get_binance_data(symbol, interval, LIMIT)
 
-        data = get_binance_data(
-            symbol,
-            interval,
-            LIMIT
-        )
+    candidates = (
+        ["GC=F", "XAUUSD=X"]
+        if name == "XAU"
+        else ["SI=F", "XAGUSD=X"]
+    )
 
-        if data is not None and len(data) >= 60:
-            return data
+    for candidate in candidates:
 
-        return None
-
-    if name == "XAU":
-
-        yahoo_symbols = [
-            "XAUUSD=X",
-            "GC=F"
-        ]
-
-    else:
-
-        yahoo_symbols = [
-            "XAGUSD=X",
-            "SI=F"
-        ]
-
-    for yahoo_symbol in yahoo_symbols:
-
-        data = get_yahoo_data(
-            yahoo_symbol,
-            interval
-        )
+        data = get_yahoo_data(candidate, interval)
 
         if data is not None and len(data) >= 60:
             return data
@@ -664,14 +580,8 @@ def calculate_indicators(df):
     previous_close = df["close"].shift(1)
 
     tr1 = df["high"] - df["low"]
-
-    tr2 = (
-        df["high"] - previous_close
-    ).abs()
-
-    tr3 = (
-        df["low"] - previous_close
-    ).abs()
+    tr2 = (df["high"] - previous_close).abs()
+    tr3 = (df["low"] - previous_close).abs()
 
     df["TR"] = pd.concat(
         [tr1, tr2, tr3],
@@ -684,7 +594,7 @@ def calculate_indicators(df):
 
 
 # =====================================================
-# SUGGESTED LEVERAGE
+# LEVERAGE
 # =====================================================
 
 def calculate_leverage(entry, atr):
@@ -692,29 +602,20 @@ def calculate_leverage(entry, atr):
     if entry <= 0 or atr <= 0:
         return 1
 
-    volatility = (
-        atr / entry
-    ) * 100
+    volatility = atr / entry * 100
 
     if volatility <= 0.25:
         leverage = 10
-
     elif volatility <= 0.50:
         leverage = 5
-
-    elif volatility <= 1.00:
+    elif volatility <= 1:
         leverage = 3
-
-    elif volatility <= 2.00:
+    elif volatility <= 2:
         leverage = 2
-
     else:
         leverage = 1
 
-    return min(
-        leverage,
-        MAX_LEVERAGE
-    )
+    return min(leverage, MAX_LEVERAGE)
 
 
 # =====================================================
@@ -726,16 +627,9 @@ def detect_order_block(df, direction):
     recent = df.iloc[-13:-2]
 
     if direction == "LONG":
-
-        candidates = recent[
-            recent["close"] < recent["open"]
-        ]
-
+        candidates = recent[recent["close"] < recent["open"]]
     else:
-
-        candidates = recent[
-            recent["close"] > recent["open"]
-        ]
+        candidates = recent[recent["close"] > recent["open"]]
 
     if candidates.empty:
         return None
@@ -757,13 +651,10 @@ def detect_fvg(df):
     if len(df) < 5:
         return None
 
-    # فقط کندل‌های بسته‌شده
-
     a = df.iloc[-4]
     c = df.iloc[-2]
 
     if a["high"] < c["low"]:
-
         return {
             "type": "BULLISH",
             "low": float(a["high"]),
@@ -771,7 +662,6 @@ def detect_fvg(df):
         }
 
     if a["low"] > c["high"]:
-
         return {
             "type": "BEARISH",
             "low": float(c["high"]),
@@ -789,15 +679,10 @@ def get_support_resistance(df):
 
     recent = df.iloc[-51:-1]
 
-    support = float(
-        recent["low"].min()
+    return (
+        float(recent["low"].min()),
+        float(recent["high"].max())
     )
-
-    resistance = float(
-        recent["high"].max()
-    )
-
-    return support, resistance
 
 
 # =====================================================
@@ -811,10 +696,7 @@ def detect_signal(df):
 
     df = calculate_indicators(df)
 
-    # آخرین کندل بسته‌شده
-
     last = df.iloc[-2]
-
     history = df.iloc[-22:-2]
 
     atr = float(last["ATR"])
@@ -822,47 +704,33 @@ def detect_signal(df):
     if pd.isna(atr) or atr <= 0:
         return None
 
-    price = float(last["close"])
+    entry = float(last["close"])
 
-    if price <= 0:
+    if entry <= 0:
         return None
 
-    previous_high = float(
-        history["high"].max()
-    )
+    previous_high = float(history["high"].max())
+    previous_low = float(history["low"].min())
 
-    previous_low = float(
-        history["low"].min()
-    )
-
-    body = abs(
-        float(last["close"]) -
-        float(last["open"])
-    )
+    body = abs(float(last["close"]) - float(last["open"]))
 
     if body < atr * 0.25:
         return None
 
     direction = None
 
-    # LONG
-
     if (
         last["close"] > previous_high
         and last["EMA20"] > last["EMA50"]
         and last["close"] > last["open"]
     ):
-
         direction = "LONG"
-
-    # SHORT
 
     elif (
         last["close"] < previous_low
         and last["EMA20"] < last["EMA50"]
         and last["close"] < last["open"]
     ):
-
         direction = "SHORT"
 
     if direction is None:
@@ -870,22 +738,12 @@ def detect_signal(df):
 
     support, resistance = get_support_resistance(df)
 
-    order_block = detect_order_block(
-        df,
-        direction
-    )
-
+    order_block = detect_order_block(df, direction)
     fvg = detect_fvg(df)
-
-    entry = price
 
     if direction == "LONG":
 
-        structural_stop = (
-            order_block[0]
-            if order_block
-            else support
-        )
+        structural_stop = order_block[0] if order_block else support
 
         stop = min(
             structural_stop,
@@ -903,11 +761,7 @@ def detect_signal(df):
 
     else:
 
-        structural_stop = (
-            order_block[1]
-            if order_block
-            else resistance
-        )
+        structural_stop = order_block[1] if order_block else resistance
 
         stop = max(
             structural_stop,
@@ -923,15 +777,7 @@ def detect_signal(df):
         tp2 = entry - risk * 2
         tp3 = entry - risk * 3
 
-    rr = abs(tp1 - entry) / abs(entry - stop)
-
-    if rr < MIN_RR:
-        return None
-
-    leverage = calculate_leverage(
-        entry,
-        atr
-    )
+    leverage = calculate_leverage(entry, atr)
 
     return {
         "direction": direction,
@@ -951,39 +797,23 @@ def detect_signal(df):
 
 
 # =====================================================
-# CHART
+# SIGNAL CHART
 # =====================================================
 
-def create_signal_chart(
-    name,
-    interval,
-    df,
-    signal
-):
+def create_signal_chart(name, interval, df, signal):
 
     filename = f"signal_{name}_{interval}.png"
 
-    df = df.tail(70).copy()
+    df = calculate_indicators(df.tail(70).copy())
 
-    df = calculate_indicators(df)
-
-    fig, ax = plt.subplots(
-        figsize=(15, 9)
-    )
+    fig, ax = plt.subplots(figsize=(15, 9))
 
     fig.patch.set_facecolor(BG)
-
     ax.set_facecolor(BG)
-
-    # CANDLESTICKS
 
     for i, (_, row) in enumerate(df.iterrows()):
 
-        color = (
-            GREEN
-            if row["close"] >= row["open"]
-            else PURPLE
-        )
+        color = GREEN if row["close"] >= row["open"] else PURPLE
 
         ax.plot(
             [i, i],
@@ -992,48 +822,37 @@ def create_signal_chart(
             linewidth=1.2
         )
 
-        body_bottom = min(
-            row["open"],
-            row["close"]
+        bottom = min(row["open"], row["close"])
+        height = abs(row["close"] - row["open"])
+
+        if height == 0:
+            height = 0.000001
+
+        ax.add_patch(
+            Rectangle(
+                (i - 0.3, bottom),
+                0.6,
+                height,
+                facecolor=color,
+                edgecolor=color
+            )
         )
-
-        body_height = abs(
-            row["close"] -
-            row["open"]
-        )
-
-        if body_height == 0:
-            body_height = 0.000001
-
-        candle = Rectangle(
-            (i - 0.3, body_bottom),
-            0.6,
-            body_height,
-            facecolor=color,
-            edgecolor=color
-        )
-
-        ax.add_patch(candle)
-
-    # EMA
 
     ax.plot(
         range(len(df)),
         df["EMA20"],
         color=BLUE,
         linewidth=1.2,
-        label="EMA 20"
+        label="EMA20"
     )
 
     ax.plot(
         range(len(df)),
         df["EMA50"],
-        color="#FFA500",
+        color=GOLD,
         linewidth=1.2,
-        label="EMA 50"
+        label="EMA50"
     )
-
-    # SIGNAL LEVELS
 
     levels = [
         (signal["entry"], "ENTRY", BLUE),
@@ -1057,15 +876,12 @@ def create_signal_chart(
             price,
             f"{label}: {price:.6g}",
             color=WHITE,
-            fontsize=9,
-            va="center"
+            fontsize=9
         )
 
-    # ORDER BLOCK
+    if signal["order_block"]:
 
-    ob = signal["order_block"]
-
-    if ob:
+        ob = signal["order_block"]
 
         ax.axhspan(
             ob[0],
@@ -1078,15 +894,12 @@ def create_signal_chart(
             2,
             ob[1],
             "ORDER BLOCK",
-            color="#FF9800",
-            fontsize=9
+            color="#FF9800"
         )
 
-    # FVG
+    if signal["fvg"]:
 
-    fvg = signal["fvg"]
-
-    if fvg:
+        fvg = signal["fvg"]
 
         ax.axhspan(
             fvg["low"],
@@ -1099,39 +912,27 @@ def create_signal_chart(
             2,
             fvg["high"],
             "FVG",
-            color="#00BCD4",
-            fontsize=9
+            color="#00BCD4"
         )
-
-    # SUPPORT / RESISTANCE
 
     ax.axhline(
         signal["support"],
-        color="#607D8B",
-        linestyle=":",
-        alpha=0.8
+        color=GRAY,
+        linestyle=":"
     )
 
     ax.axhline(
         signal["resistance"],
-        color="#607D8B",
-        linestyle=":",
-        alpha=0.8
+        color=GRAY,
+        linestyle=":"
     )
-
-    # TITLE
-
-    direction = signal["direction"]
 
     ax.set_title(
-        f"{name} | {interval} | {direction}",
+        f"{name} | {interval} | {signal['direction']}",
         color=WHITE,
         fontsize=20,
-        fontweight="bold",
-        pad=20
+        fontweight="bold"
     )
-
-    # INFORMATION BOX
 
     info = (
         f"ENTRY: {signal['entry']:.6g}\n"
@@ -1163,24 +964,12 @@ def create_signal_chart(
         alpha=0.4
     )
 
-    ax.tick_params(
-        colors=WHITE
-    )
+    ax.tick_params(colors=WHITE)
 
-    ax.set_xlim(
-        -1,
-        len(df) + 10
-    )
+    ax.set_xlim(-1, len(df) + 10)
 
-    ax.set_ylabel(
-        "PRICE",
-        color=WHITE
-    )
-
-    ax.set_xlabel(
-        "CANDLES",
-        color=WHITE
-    )
+    ax.set_ylabel("PRICE", color=WHITE)
+    ax.set_xlabel("CANDLES", color=WHITE)
 
     plt.tight_layout()
 
@@ -1208,55 +997,26 @@ def check_signals(state, symbols):
             image_file = None
 
             try:
+                print("CHECKING:", name, interval)
 
-                print(
-                    "CHECKING:",
-                    name,
-                    interval
-                )
-
-                df = get_market_data(
-                    name,
-                    symbol,
-                    interval
-                )
+                df = get_market_data(name, symbol, interval)
 
                 if df is None or len(df) < 60:
-
-                    print(
-                        "INSUFFICIENT DATA:",
-                        name,
-                        interval
-                    )
-
+                    print("INSUFFICIENT DATA:", name, interval)
                     continue
-
-                df = calculate_indicators(df)
 
                 signal = detect_signal(df)
 
                 if signal is None:
-
-                    print(
-                        "NO SIGNAL:",
-                        name,
-                        interval
-                    )
-
+                    print("NO SIGNAL:", name, interval)
                     continue
 
                 candle_key = (
-                    f"{name}_{interval}_"
-                    f"{signal['candle_time']}"
+                    f"{name}_{interval}_{signal['candle_time']}"
                 )
 
                 if state["signal_alerts"].get(candle_key):
-
-                    print(
-                        "DUPLICATE SIGNAL:",
-                        candle_key
-                    )
-
+                    print("DUPLICATE SIGNAL:", candle_key)
                     continue
 
                 image_file = create_signal_chart(
@@ -1266,12 +1026,7 @@ def check_signals(state, symbols):
                     signal
                 )
 
-                # فقط تصویر، بدون متن جداگانه
-
-                success = send_photo(
-                    image_file,
-                    ""
-                )
+                success = send_photo(image_file, "")
 
                 if success:
 
@@ -1291,115 +1046,217 @@ def check_signals(state, symbols):
                 time.sleep(0.5)
 
             except Exception as e:
-
-                print(
-                    "SIGNAL ERROR:",
-                    name,
-                    interval,
-                    e
-                )
+                print("SIGNAL ERROR:", name, interval, e)
 
             finally:
 
                 if image_file and os.path.exists(image_file):
-
                     os.remove(image_file)
 
 
 # =====================================================
-# SESSION CLOCK
+# SESSION CLOCK HELPERS
+# =====================================================
+
+def get_next_open(session, now_utc):
+
+    tz = ZoneInfo(session["timezone"])
+
+    local_now = now_utc.astimezone(tz)
+
+    opening = local_now.replace(
+        hour=session["open_hour"],
+        minute=session["open_minute"],
+        second=0,
+        microsecond=0
+    )
+
+    if opening <= local_now:
+        opening = opening + timedelta(days=1)
+
+    return opening
+
+
+def draw_analog_clock(ax, local_time, color):
+
+    ax.set_facecolor(BG)
+
+    ax.set_xlim(-1.3, 1.3)
+    ax.set_ylim(-1.3, 1.3)
+
+    ax.set_aspect("equal")
+    ax.axis("off")
+
+    ax.add_patch(
+        Circle(
+            (0, 0),
+            1,
+            edgecolor=color,
+            facecolor="#17232D",
+            linewidth=3
+        )
+    )
+
+    for i in range(12):
+
+        angle = pi / 2 - i * 2 * pi / 12
+
+        x1 = 0.88 * cos(angle)
+        y1 = 0.88 * sin(angle)
+
+        x2 = 0.96 * cos(angle)
+        y2 = 0.96 * sin(angle)
+
+        ax.plot(
+            [x1, x2],
+            [y1, y2],
+            color=WHITE,
+            linewidth=2
+        )
+
+        ax.text(
+            0.75 * cos(angle),
+            0.75 * sin(angle),
+            str(12 if i == 0 else i),
+            color=WHITE,
+            ha="center",
+            va="center",
+            fontsize=9
+        )
+
+    hour = local_time.hour % 12
+    minute = local_time.minute
+    second = local_time.second
+
+    hour_angle = pi / 2 - 2 * pi * (hour + minute / 60) / 12
+    minute_angle = pi / 2 - 2 * pi * minute / 60
+    second_angle = pi / 2 - 2 * pi * second / 60
+
+    ax.plot(
+        [0, 0.48 * cos(hour_angle)],
+        [0, 0.48 * sin(hour_angle)],
+        color=WHITE,
+        linewidth=5,
+        solid_capstyle="round"
+    )
+
+    ax.plot(
+        [0, 0.70 * cos(minute_angle)],
+        [0, 0.70 * sin(minute_angle)],
+        color=color,
+        linewidth=3,
+        solid_capstyle="round"
+    )
+
+    ax.plot(
+        [0, 0.82 * cos(second_angle)],
+        [0, 0.82 * sin(second_angle)],
+        color=RED,
+        linewidth=1
+    )
+
+    ax.add_patch(
+        Circle(
+            (0, 0),
+            0.045,
+            color=WHITE
+        )
+    )
+
+
+# =====================================================
+# SESSION CLOCK IMAGE
 # =====================================================
 
 def create_session_clock(now_utc):
 
     filename = "session_clock.png"
 
-    fig, ax = plt.subplots(
-        figsize=(12, 6)
+    fig, axes = plt.subplots(
+        2,
+        2,
+        figsize=(13, 10)
     )
 
     fig.patch.set_facecolor(BG)
 
-    ax.set_facecolor(BG)
+    fig.suptitle(
+        "GLOBAL FOREX MARKET SESSIONS",
+        color=WHITE,
+        fontsize=22,
+        fontweight="bold",
+        y=0.98
+    )
 
-    sessions = [
-        ("SYDNEY", 21, 6, "#FF9800"),
-        ("TOKYO", 0, 9, "#2196F3"),
-        ("LONDON", 7, 16, "#4CAF50"),
-        ("NEW YORK", 12, 21, "#9C27B0")
-    ]
+    for ax, session in zip(axes.flatten(), SESSIONS):
 
-    for i, (name, start, end, color) in enumerate(sessions):
+        tz = ZoneInfo(session["timezone"])
 
-        if end < start:
+        local_now = now_utc.astimezone(tz)
 
-            ax.barh(
-                i,
-                24 - start,
-                left=start,
-                color=color
-            )
+        next_open = get_next_open(session, now_utc)
 
-            ax.barh(
-                i,
-                end,
-                left=0,
-                color=color
-            )
+        remaining = next_open - local_now
 
-        else:
+        total_seconds = max(0, int(remaining.total_seconds()))
 
-            ax.barh(
-                i,
-                end - start,
-                left=start,
-                color=color
-            )
+        hours, remainder = divmod(total_seconds, 3600)
+        minutes, seconds = divmod(remainder, 60)
+
+        is_open = (
+            session["open_hour"] <= local_now.hour
+            < session["close_hour"]
+        )
+
+        status = "SESSION OPEN" if is_open else "SESSION CLOSED"
+
+        draw_analog_clock(
+            ax,
+            local_now,
+            session["color"]
+        )
+
+        ax.set_title(
+            session["name"],
+            color=session["color"],
+            fontsize=16,
+            fontweight="bold",
+            pad=12
+        )
 
         ax.text(
-            12,
-            i,
-            name,
+            0,
+            -1.12,
+            local_now.strftime("%H:%M:%S"),
             color=WHITE,
             ha="center",
-            va="center",
+            fontsize=16,
             fontweight="bold"
         )
 
-    ax.set_xlim(0, 24)
+        ax.text(
+            0,
+            -1.32,
+            status,
+            color=session["color"],
+            ha="center",
+            fontsize=10
+        )
 
-    ax.set_xticks(
-        range(0, 25, 2)
-    )
+        ax.text(
+            0,
+            -1.49,
+            f"NEXT OPEN: {hours:02d}:{minutes:02d}:{seconds:02d}",
+            color=WHITE,
+            ha="center",
+            fontsize=9
+        )
 
-    ax.set_yticks([])
-
-    ax.set_xlabel(
-        "UTC TIME",
-        color=WHITE
-    )
-
-    ax.set_title(
-        "FOREX MARKET SESSIONS",
-        color=WHITE,
-        fontsize=18
-    )
-
-    ax.tick_params(
-        colors=WHITE
-    )
-
-    ax.grid(
-        axis="x",
-        color=GRAY,
-        alpha=0.3
-    )
-
-    plt.tight_layout()
+    plt.tight_layout(rect=[0, 0.02, 1, 0.94])
 
     plt.savefig(
         filename,
-        dpi=150,
+        dpi=170,
         facecolor=BG
     )
 
@@ -1418,13 +1275,9 @@ def check_session_alerts(state):
 
     for session in SESSIONS:
 
-        local_tz = ZoneInfo(
-            session["timezone"]
-        )
+        local_tz = ZoneInfo(session["timezone"])
 
-        local_now = now_utc.astimezone(
-            local_tz
-        )
+        local_now = now_utc.astimezone(local_tz)
 
         opening = local_now.replace(
             hour=session["open_hour"],
@@ -1433,18 +1286,12 @@ def check_session_alerts(state):
             microsecond=0
         )
 
-        alert_time = opening - timedelta(
-            minutes=30
-        )
+        alert_time = opening - timedelta(minutes=30)
 
         opening_utc = opening.astimezone(UTC)
-
         alert_utc = alert_time.astimezone(UTC)
 
-        if not (
-            alert_utc <= now_utc < opening_utc
-        ):
-
+        if not (alert_utc <= now_utc < opening_utc):
             continue
 
         alert_key = (
@@ -1453,111 +1300,33 @@ def check_session_alerts(state):
         )
 
         if state["session_alerts"].get(alert_key):
-
             continue
 
-        image_file = create_session_clock(
-            now_utc
-        )
+        image_file = None
 
-        caption = (
-            f"⏰ {session['name']} SESSION STARTS IN 30 MINUTES\n\n"
-            f"Opening Time: {opening.strftime('%H:%M')}\n"
-            f"Timezone: {session['timezone']}\n"
-            f"Current Local Time: {local_now.strftime('%H:%M')}\n\n"
-            f"FOREX MARKET SESSIONS"
-        )
+        try:
 
-        success = send_photo(
-            image_file,
-            caption
-        )
+            image_file = create_session_clock(now_utc)
 
-        if success:
+            remaining = opening_utc - now_utc
 
-            state["session_alerts"][alert_key] = True
+            total_seconds = max(0, int(remaining.total_seconds()))
 
-            save_state(state)
+            hours, remainder = divmod(total_seconds, 3600)
+            minutes, seconds = divmod(remainder, 60)
 
-            print(
-                "SESSION ALERT SENT:",
-                session["name"],
-                alert_key
+            caption = (
+                f"⏰ {session['name']} SESSION\n\n"
+                f"OPENING IN: {hours:02d}:{minutes:02d}:{seconds:02d}\n"
+                f"LOCAL OPENING TIME: {opening.strftime('%H:%M')}\n"
+                f"TIMEZONE: {session['timezone']}"
             )
 
-        if os.path.exists(image_file):
+            success = send_photo(
+                image_file,
+                caption
+            )
 
-            os.remove(image_file)
+            if success:
 
-
-# =====================================================
-# CLEANUP
-# =====================================================
-
-def cleanup_old_signals(state):
-
-    signals = state.get(
-        "signal_alerts",
-        {}
-    )
-
-    if len(signals) > 3000:
-
-        keys = list(signals.keys())
-
-        for key in keys[:-1500]:
-
-            signals.pop(key, None)
-
-        state["signal_alerts"] = signals
-
-        save_state(state)
-
-
-# =====================================================
-# MAIN
-# =====================================================
-
-def main():
-
-    print("====================================")
-
-    print("MARKET ANALYST PRO V3 STARTED")
-
-    print("====================================")
-
-    if not BOT_TOKEN or not CHANNEL_ID:
-
-        print("ERROR: TELEGRAM SECRETS MISSING")
-
-        return
-
-    state = load_state()
-
-    check_session_alerts(state)
-
-    symbols = get_all_symbols()
-
-    if symbols:
-
-        check_signals(
-            state,
-            symbols
-        )
-
-    else:
-
-        print("NO VERIFIED SYMBOLS")
-
-    cleanup_old_signals(state)
-
-    print("====================================")
-
-    print("MARKET ANALYST PRO V3 FINISHED")
-
-    print("====================================")
-
-
-if __name__ == "__main__":
-
-    main()
+                state["session_alerts"][alert_key] =
