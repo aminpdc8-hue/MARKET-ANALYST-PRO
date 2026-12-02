@@ -635,13 +635,18 @@ def get_yahoo_data(symbol, interval):
 def get_market_data(name, symbol, interval):
 
     if name not in ["XAU", "XAG"]:
+        return get_binance_data(symbol, interval, LIMIT)
 
-        return get_binance_data(
-            symbol,
-            interval,
-            LIMIT
-        )
+    if name == "XAU":
+        candidates = ["GC=F", "XAUUSD=X"]
+    else:
+        candidates = ["SI=F", "XAGUSD=X"]
 
-    candidates = (
-        ["GC=F", "XAUUSD=X"]
-        if name == "X
+    for candidate in candidates:
+
+        data = get_yahoo_data(candidate, interval)
+
+        if data is not None and len(data) >= 60:
+            return data
+
+    return None
