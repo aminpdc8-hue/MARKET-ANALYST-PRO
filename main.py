@@ -558,4 +558,465 @@ def make_chart(symbol, timeframe, result):
             row["close"]
         )
 
-       
+        body_h = max(
+            abs(row["close"] - row["open"]),
+            result["entry"] * 0.00002
+        )
+
+        ax.vlines(
+            x[i],
+            row["low"],
+            row["high"],
+            linewidth=1
+        )
+
+        ax.add_patch(
+            Rectangle(
+                (x[i] - width / 2, body_low),
+                width,
+                body_h,
+                fill=True,
+                alpha=0.85
+            )
+        )
+
+    ax.plot(
+        x,
+        d["ema20"],
+        linewidth=1.3,
+        label="EMA 20"
+    )
+
+    ax.plot(
+        x,
+        d["ema50"],
+        linewidth=1.3,
+        label="EMA 50"
+    )
+
+    levels = [
+        (result["entry"], "ENTRY"),
+        (result["stop"], "STOP LOSS"),
+        (result["targets"][0], "TP1"),
+        (result["targets"][1], "TP2"),
+        (result["targets"][2], "TP3"),
+        (result["support"], "SUPPORT"),
+        (result["resistance"], "RESISTANCE")
+    ]
+
+    for price, label in levels:
+
+        ax.axhline(
+            price,
+            linestyle="--",
+            linewidth=0.9,
+            label=f"{label}: {price:.6g}"
+        )
+
+    if result["ob"]:
+        ax.axhspan(
+            *result["ob"],
+            alpha=0.16,
+            label="Order Block"
+        )
+
+    if result["fvg"]:
+        ax.axhspan(
+            *result["fvg"],
+            alpha=0.12,
+            label="FVG"
+        )
+
+    ax.set_title(
+        f"{symbol} | {timeframe} | "
+        f"{result['direction']} | "
+        f"Estimated leverage: {result['leverage']}x",
+        fontsize=14,
+        weight="bold"
+    )
+
+    ax.set_ylabel("Price")
+
+    ax.xaxis_date()
+
+    ax.xaxis.set_major_formatter(
+        mdates.DateFormatter(
+            "%m-%d %H:%M",
+            tz=timezone.utc
+        )
+    )
+
+    ax.grid(True, alpha=0.2)
+
+    ax.legend(
+        loc="upper left",
+        fontsize=7,
+        ncol=2
+    )
+
+    ax.text(
+        0.99,
+        0.02,
+        f"ENTRY {result['entry']:.6g} | "
+        f"SL {result['stop']:.6g}",
+        transform=ax.transAxes,
+        ha="right",
+        fontsize=9
+    )
+
+    path = f"signal_{symbol}_{timeframe}.png"
+
+    fig.savefig(path, dpi=140)
+    plt.close(fig)
+
+    return path
+
+
+# ===================== SESSION CLOCKS =====================
+
+def session_status():
+
+    now_utc = datetime.now(timezone.utc)
+
+    upcoming = []
+
+    for name, tz_name, hour, minute in SESSION_LIST:
+
+        tz = ZoneInfo(tz_name)
+
+        local_now = now_utc.astimezone(tz)
+
+        opening = local_now.replace(
+            hour=hour,
+            minute=minute,
+            second=0,
+            microsecond=0
+        )
+
+        if opening <= local_now:
+            opening += timedelta(days=1)
+
+        delta = opening - local_now
+
+        if timedelta(0) <= delta <= timedelta(minutes=30):
+            upcoming.append(
+                (name, tz, local_now, opening, delta)
+            )
+
+    return upcoming
+
+
+def make_session_clock():
+
+    now_utc = datetime.now(timezone.utc)
+
+    fig, axes = plt.subplots(
+        2,
+        2,
+        figsize=(10, 8)
+    )
+
+    fig.suptitle(
+        "GLOBAL MARKET SESSION OPENINGS",
+        fontsize=16,
+        weight="bold"
+    )
+
+    for ax, (name, tz_name, hour, minute) in zip(
+        axes.flat,
+        SESSION_LIST
+    ):
+
+        tz = ZoneInfo(tz_name)
+
+        local_now = now_utc.astimezone(tz)
+
+        opening = local_now.replace(
+            hour=hour,
+            minute=minute,
+            second=0,
+            microsecond=0
+        )
+
+        if opening <= local_now:
+            opening += timedelta(days=1)
+
+        remain = opening - local_now
+
+        ax.set_aspect("equal")
+        ax.axis("off")
+
+        circle = plt.Circle(
+            (0.5, 0.54),
+            0.34,
+            fill=False,
+            linewidth=2
+        )
+
+        ax.add_patch(circle)
+
+        for h in range(12):
+
+            angle = math.pi / 2 - h * math.pi / 6
+
+            ax.text(
+                0.5 + 0.28 * math.cos(angle),
+                0.54 + 0.28 * math.sin(angle),
+                str(12 if h == 0 else 12 - h),
+                ha="center",
+                va="center",
+                fontsize=8
+            )
+
+        seconds = (
+            local_now.hour * 3600
+            + local_now.minute * 60
+            + local_now.second
+        )
+
+        angle = (
+            math.pi / 2
+            - (seconds / 86400) * 2 * math.pi
+        )
+
+        ax.plot(
+            [
+                0.5,
+                0.5 + 0.22 * math.cos(angle)
+            ],
+            [
+                0.54,
+                0.54 + 0.22 * math.sin(angle)
+            ],
+            linewidth=2
+        )
+
+        total = max(
+            0,
+            int(remain.total_seconds())
+        )
+
+        countdown = (
+            f"{total // 3600:02d}:"
+            f"{(total % 3600) // 60:02d}:"
+            f"{total % 60:02d}"
+        )
+
+        ax.text(
+            0.5,
+            0.08,
+            name,
+            ha="center",
+            fontsize=13,
+            weight="bold"
+        )
+
+        ax.text(
+            0.5,
+            -0.02,
+            local_now.strftime("%H:%M:%S %Z"),
+            ha="center",
+            fontsize=9
+        )
+
+        ax.text(
+            0.5,
+            -0.11,
+            "OPENS IN " + countdown,
+            ha="center",
+            fontsize=9
+        )
+
+        ax.set_xlim(0, 1)
+        ax.set_ylim(-0.2, 1)
+
+    path = "session_clock.png"
+
+    fig.tight_layout(
+        rect=[0, 0.02, 1, 0.94]
+    )
+
+    fig.savefig(path, dpi=140)
+    plt.close(fig)
+
+    return path
+
+
+def check_session_alerts(state):
+
+    upcoming = session_status()
+
+    if not upcoming:
+        return
+
+    sent = set(state.get("sessions", []))
+
+    path = make_session_clock()
+
+    for name, tz, local_now, opening, delta in upcoming:
+
+        key = f"{name}|{local_now.date().isoformat()}"
+
+        if key in sent:
+            continue
+
+        caption = (
+            f"⏰ {name} market session opens soon\n"
+            f"Local time: "
+            f"{local_now.strftime('%Y-%m-%d %H:%M:%S %Z')}\n"
+            f"Opening in: "
+            f"{int(delta.total_seconds() // 60)} minutes"
+        )
+
+        if telegram_photo(path, caption):
+
+            sent.add(key)
+
+            state["sessions"] = list(sent)
+
+            save_state(state)
+
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+# ===================== MAIN =====================
+
+def main():
+
+    print("MAIN STARTED")
+
+    if BOT_TOKEN and CHANNEL_ID:
+        print("TELEGRAM CONFIG OK")
+    else:
+        print("TELEGRAM CONFIG MISSING")
+
+    state = load_state()
+
+    state.setdefault("signals", [])
+    state.setdefault("sessions", [])
+
+    if not BOT_TOKEN or not CHANNEL_ID:
+        print("Missing Telegram secrets; stopping.")
+        return
+
+    check_session_alerts(state)
+
+    binance_symbols = get_binance_symbols()
+
+    if not binance_symbols:
+        print("No Binance symbols received; stopping.")
+        return
+
+    universe = build_universe(binance_symbols)
+
+    if not universe:
+        print("No eligible market symbols.")
+        print("MAIN FINISHED")
+        return
+
+    sent_keys = set(state.get("signals", []))
+
+    analyzed = 0
+    signals = 0
+
+    for symbol, pair, name in universe:
+
+        for timeframe in TIMEFRAMES:
+
+            df = get_market_data(
+                symbol,
+                pair,
+                timeframe
+            )
+
+            if df is None or len(df) < MIN_DATA:
+
+                print(
+                    f"DATA NO DATA: {symbol} {timeframe}"
+                )
+
+                continue
+
+            analyzed += 1
+
+            print(
+                f"DATA OK: {symbol} {timeframe} "
+                f"({len(df)} candles)"
+            )
+
+            result = analyze(df)
+
+            if not result:
+
+                print(
+                    f"NO SIGNAL: {symbol} {timeframe}"
+                )
+
+                continue
+
+            key = (
+                f"{symbol}|{timeframe}|"
+                f"{result['direction']}|"
+                f"{result['candle_time']}"
+            )
+
+            if key in sent_keys:
+
+                print(
+                    f"DUPLICATE SKIPPED: {key}"
+                )
+
+                continue
+
+            signals += 1
+
+            print("SIGNAL DETECTED:", key)
+
+            path = make_chart(
+                symbol,
+                timeframe,
+                result
+            )
+
+            if telegram_photo(path):
+
+                sent_keys.add(key)
+
+                state["signals"] = list(sent_keys)[-1000:]
+
+                save_state(state)
+
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+            time.sleep(0.15)
+
+    print(
+        f"ANALYSIS SUMMARY: "
+        f"candlesets={analyzed}, "
+        f"new_signals={signals}"
+    )
+
+    if signals == 0:
+        print("NO NEW SIGNALS FOUND")
+
+    print("MAIN FINISHED")
+
+
+if __name__ == "__main__":
+
+    try:
+        main()
+
+    except Exception as exc:
+
+        print("FATAL ERROR:", repr(exc))
+
+        traceback.print_exc()
+
+        raise
