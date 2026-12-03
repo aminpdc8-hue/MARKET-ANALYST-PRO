@@ -24,5 +24,8 @@
     "UNI|4h|SHORT|2026-12-03 08:00:00+00:00",
     "ADA|4h|SHORT|2026-12-03 08:00:00+00:00"
   ],
-  "sessions": []
+  "sessions": [
+    "Sydney|2026-12-04"
+  ],
+  "sent_windows": []
 }
