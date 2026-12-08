@@ -29,15 +29,16 @@
   ],
   "sessions": [
     "Tokyo|2026-12-06",
-    "Sydney|2026-12-04",
+    "London|2026-12-08",
     "Sydney|2026-12-08",
     "Tokyo|2026-12-05",
-    "Tokyo|2026-12-08",
+    "London|2026-12-05",
+    "New York|2026-12-08",
+    "Sydney|2026-12-04",
     "New York|2026-12-06",
+    "Tokyo|2026-12-08",
     "New York|2026-12-07",
-    "London|2026-12-06",
-    "London|2026-12-08",
-    "London|2026-12-05"
+    "London|2026-12-06"
   ],
   "sent_windows": [
     "2026-12-05|NIGHT",
